@@ -54,9 +54,20 @@ public class Expense {
         this.description = description;
     }
 
-    public String toCsvRow(){
 
-        String safeDescription = description.replace(",",";");
-        return id+","+date+","+category+","+amount+","+safeDescription;
+    public String toCsvRow() {
+
+        String safeDescription = description
+                .replace("\"", "\"\"");
+
+        if (safeDescription.contains(",") ||
+                safeDescription.contains("\"")) {
+
+            safeDescription = "\"" + safeDescription + "\"";
+        }
+
+        return id + "," + date + "," + category + ","
+                + amount + "," + safeDescription;
     }
+
 }

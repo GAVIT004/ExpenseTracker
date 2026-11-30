@@ -190,10 +190,16 @@ public class ExpenseTrackerApp {
             System.out.printf("%-15s | %-12.2f | %6.2f%%%n",entry.getKey(),catTotal,percentage);
         }
 
-        Optional<Expense> highestExpense=manager.getHighestExpense();
+        Optional<Expense> highestExpense = manager.getHighestExpense();
+
         highestExpense.ifPresent(expense ->
-                System.out.printf("Highest-Spending Category: %s (%.2f)%n",
-                        expense.getAmount(),expense.getDate(),expense.getCategory(),expense.getDescription()));
+                System.out.printf(
+                        "Highest Expense: %.2f | Date: %s | Category: %s | Description: %s%n",
+                        expense.getAmount(),
+                        expense.getDate(),
+                        expense.getCategory(),
+                        expense.getDescription()
+                ));
 
         Optional<Map.Entry<Category, Double>> highestCategory = manager.getHighestSpendingCategory();
         highestCategory.ifPresent(entry ->
@@ -261,9 +267,11 @@ public class ExpenseTrackerApp {
             try {
                 double amount=Double.parseDouble(input);
 
-                if (amount>0){
+                if (Double.isFinite(amount) && amount > 0) {
                     return amount;
                 }
+
+                System.out.println("Amount must be a finite number greater than zero.");
 
                 System.out.println("Amount must be greater than zero!");
             }catch (NumberFormatException numberFormatException){
@@ -299,19 +307,36 @@ public class ExpenseTrackerApp {
         }
     }
 
-    private static String promptDescription(){
 
-        while (true){
-            System.out.println("Enter Description: ");
-            String desc=scanner.nextLine().trim();
+    private static String promptDescription() {
 
-            if(!desc.isEmpty()){
-                return desc;
+        while (true) {
+            System.out.print("Enter Description: ");
+            String desc = scanner.nextLine().trim();
+
+            if (desc.isEmpty()) {
+                System.out.println("Description cannot be blank.");
+                continue;
             }
 
-            System.out.println("Description cannot be blank. Try again.");
+            if (desc.length() > 100) {
+                System.out.println(
+                        "Description cannot exceed 100 characters."
+                );
+                continue;
+            }
+
+            if (desc.chars().anyMatch(Character::isISOControl)) {
+                System.out.println(
+                        "Description cannot contain control characters."
+                );
+                continue;
+            }
+
+            return desc;
         }
     }
+
 
     private static LocalDate promptDate(){
 

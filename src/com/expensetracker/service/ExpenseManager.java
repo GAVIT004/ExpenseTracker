@@ -12,38 +12,138 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 public class ExpenseManager {
 
     private List<Expense>expenses;
     private ExpenseFileHandler expenseFileHandler;
     private String defaultFilePath;
     private int nextId;
+    private String idCounterFilePath;
 
     public ExpenseManager( ExpenseFileHandler expenseFileHandler, String defaultFilePath) {
         this.expenseFileHandler = expenseFileHandler;
         this.defaultFilePath =defaultFilePath;
         this.expenses=expenseFileHandler.loadExpenses(defaultFilePath);
-        this.nextId =calculateNextId();
+        this.idCounterFilePath = defaultFilePath + ".id";
+        this.nextId = Math.max(
+                calculateNextId(),
+                loadNextId()
+        );
     }
 
     private int calculateNextId(){
         return expenses.stream().mapToInt(Expense::getId).max().orElse(0)+1;
     }
 
-    public Expense addExpense(LocalDate date, Category category,double amount,String description){
+    private int loadNextId() {
 
-        if(amount<=0){
-            throw new InvalidExpenseException("Amount must be greater than 0");
+        Path path = Path.of(idCounterFilePath);
+
+        if (!Files.exists(path)) {
+            return 1;
         }
 
-        if(description==null||description.trim().isEmpty()){
-            throw new InvalidExpenseException("Description cannot be empty");
+        try {
+            String value = Files.readString(path).trim();
+
+            int savedId = Integer.parseInt(value);
+
+            return savedId > 0 ? savedId : 1;
+
+        } catch (IOException | NumberFormatException exception) {
+
+            System.out.println(
+                    "Warning: Could not read ID counter. "
+                            + "Using existing expense IDs."
+            );
+
+            return 1;
+        }
+    }
+
+    private boolean saveNextId() {
+
+        try {
+            Files.writeString(
+                    Path.of(idCounterFilePath),
+                    String.valueOf(nextId)
+            );
+
+            return true;
+
+        } catch (IOException exception) {
+
+            System.out.println(
+                    "Error saving ID counter: " + exception.getMessage()
+            );
+
+            return false;
+        }
+    }
+
+
+    public Expense addExpense(LocalDate date,
+                              Category category,
+                              double amount,
+                              String description) {
+
+        if (date == null) {
+            throw new InvalidExpenseException("Date cannot be empty.");
         }
 
-        Expense newExpense=new Expense(nextId++,date,category,amount,description);
+        if (category == null) {
+            throw new InvalidExpenseException("Category cannot be empty.");
+        }
+
+        if (!Double.isFinite(amount) || amount <= 0) {
+            throw new InvalidExpenseException(
+                    "Amount must be greater than 0."
+            );
+        }
+
+        if (description == null || description.trim().isEmpty()) {
+            throw new InvalidExpenseException(
+                    "Description cannot be empty."
+            );
+        }
+
+        int assignedId = nextId;
+        nextId++;
+
+        if (!saveNextId()) {
+            nextId--;
+            throw new InvalidExpenseException(
+                    "Could not reserve a unique expense ID."
+            );
+        }
+
+        Expense newExpense = new Expense(
+                assignedId,
+                date,
+                category,
+                amount,
+                description
+        );
+
         expenses.add(newExpense);
+
+        if (!save()) {
+
+            expenses.remove(newExpense);
+
+            // Do not reuse the reserved ID.
+            throw new InvalidExpenseException(
+                    "Expense could not be saved. ID has been reserved."
+            );
+        }
+
         return newExpense;
     }
+
 
     public List<Expense>getAllExpensesSorted(){
         return expenses.stream()
@@ -65,40 +165,87 @@ public class ExpenseManager {
                 .collect(Collectors.toList());
     }
 
-    public boolean deleteExpense(int id){
-        boolean removed=expenses.removeIf(expense -> expense.getId()==id);
 
-        if (removed){
-            save();
+    public boolean deleteExpense(int id) {
+        Expense expenseToDelete = expenses.stream()
+                .filter(expense -> expense.getId() == id)
+                .findFirst()
+                .orElse(null);
+
+        if (expenseToDelete == null) {
+            return false;
         }
 
-        return removed;
+        expenses.remove(expenseToDelete);
+
+        if (!save()) {
+            expenses.add(expenseToDelete);
+
+            throw new InvalidExpenseException(
+                    "Could not delete expense because saving failed."
+            );
+        }
+
+        return true;
     }
 
-    public boolean updateExpense(int id,LocalDate newDate,Category newCategory,double newAmount,String newDescription){
 
-        if (newAmount<=0){
-            throw new InvalidExpenseException("Amount must be grater than 0.");
+
+    public boolean updateExpense(int id, LocalDate newDate, Category newCategory,double newAmount, String newDescription) {
+
+        if (newDate == null) {
+            throw new InvalidExpenseException("Date cannot be empty.");
         }
 
-        if(newDescription==null||newDescription.trim().isEmpty()){
+        if (newCategory == null) {
+            throw new InvalidExpenseException("Category cannot be empty.");
+        }
+
+        if (!Double.isFinite(newAmount) || newAmount <= 0) {
+            throw new InvalidExpenseException("Amount must be greater than 0.");
+        }
+
+        if (newDescription == null || newDescription.trim().isEmpty()) {
             throw new InvalidExpenseException("Description cannot be empty.");
         }
 
-        for (Expense expense:expenses){
+        for (Expense expense : expenses) {
 
-            if (expense.getId()==id){
+            if (expense.getId() == id) {
+
+                // Store original values before updating
+                LocalDate oldDate = expense.getDate();
+                Category oldCategory = expense.getCategory();
+                double oldAmount = expense.getAmount();
+                String oldDescription = expense.getDescription();
+
+                // Apply new values
                 expense.setDate(newDate);
                 expense.setCategory(newCategory);
                 expense.setAmount(newAmount);
                 expense.setDescription(newDescription);
-                save();
+
+                // Save updated data
+                if (!save()) {
+
+                    // Restore original values if saving fails
+                    expense.setDate(oldDate);
+                    expense.setCategory(oldCategory);
+                    expense.setAmount(oldAmount);
+                    expense.setDescription(oldDescription);
+
+                    throw new InvalidExpenseException(
+                            "Could not update expense because saving failed."
+                    );
+                }
+
                 return true;
             }
         }
 
         return false;
     }
+
 
     public double calculateTotal(List<Expense>list){
         return list.stream()
@@ -127,7 +274,9 @@ public class ExpenseManager {
     public void exportToCsv(List<Expense> listToExport,String customFilePath){
         expenseFileHandler.saveExpenses(listToExport,customFilePath);
     }
-    public void save(){
-        expenseFileHandler.saveExpenses(expenses,defaultFilePath);
+
+    public boolean save() {
+        return expenseFileHandler.saveExpenses(expenses, defaultFilePath);
     }
+
 }
